@@ -20,4 +20,11 @@ terraform {
 provider "aws" {
   profile = var.aws_profile
   region  = var.aws_region
+
+  default_tags {
+    tags = {
+      PROJECT_NAME = var.project_name
+      ENVIROMENT   = var.enviroment
+    }
+  }
 }

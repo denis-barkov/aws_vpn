@@ -2,84 +2,160 @@
 set -euo pipefail
 
 VPN_NAME="${vpn_name}"
+PROJECT_NAME="${project_name}"
+ENVIROMENT="${enviroment}"
 VPN_PORT="${vpn_port}"
-SERVER_VPN_IP="${server_vpn_ip}"
-CLIENT_VPN_IP="${client_vpn_ip}"
-CLIENT_VPN_IP_PEER="${client_vpn_ip_peer}"
+VPN_CIDR="${vpn_cidr}"
+VPN_NETMASK="${vpn_netmask}"
 CLIENT_DNS="${client_dns}"
 ENDPOINT_IP="${endpoint_ip}"
 SSM_CLIENT_CONFIG_NAME="${ssm_client_config_name}"
 
 dnf update -y
-dnf install -y awscli iptables-services wireguard-tools
+dnf install -y awscli iptables-services openvpn openssl
 
-REGION="$(curl -fsS -H 'X-aws-ec2-metadata-token: ' http://169.254.169.254/latest/meta-data/placement/region || true)"
-if [ -z "$REGION" ]; then
-  TOKEN="$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600')"
-  REGION="$(curl -fsS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)"
-fi
-
+TOKEN="$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600')"
+REGION="$(curl -fsS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region)"
 DEFAULT_IFACE="$(ip route show default | awk '{print $5; exit}')"
 
-install -d -m 700 /etc/wireguard
-cd /etc/wireguard
-
+install -d -m 700 /etc/openvpn/server/pki
+cd /etc/openvpn/server/pki
 umask 077
-wg genkey | tee server.key | wg pubkey > server.pub
-wg genkey | tee client.key | wg pubkey > client.pub
+mkdir -p certs
 
-SERVER_PRIVATE_KEY="$(cat server.key)"
-SERVER_PUBLIC_KEY="$(cat server.pub)"
-CLIENT_PRIVATE_KEY="$(cat client.key)"
-CLIENT_PUBLIC_KEY="$(cat client.pub)"
+cat > openssl.cnf <<'EOF'
+[ ca ]
+default_ca = CA_default
 
-cat > /etc/wireguard/wg0.conf <<EOF
-[Interface]
-Address = $SERVER_VPN_IP
-ListenPort = $VPN_PORT
-PrivateKey = $SERVER_PRIVATE_KEY
-PostUp = iptables -t nat -A POSTROUTING -o $DEFAULT_IFACE -j MASQUERADE
-PostUp = iptables -A FORWARD -i wg0 -j ACCEPT
-PostUp = iptables -A FORWARD -o wg0 -m state --state RELATED,ESTABLISHED -j ACCEPT
-PostDown = iptables -t nat -D POSTROUTING -o $DEFAULT_IFACE -j MASQUERADE
-PostDown = iptables -D FORWARD -i wg0 -j ACCEPT
-PostDown = iptables -D FORWARD -o wg0 -m state --state RELATED,ESTABLISHED -j ACCEPT
+[ CA_default ]
+dir = /etc/openvpn/server/pki
+database = $dir/index.txt
+serial = $dir/serial
+new_certs_dir = $dir/certs
+default_md = sha256
+policy = policy_any
+copy_extensions = copy
+unique_subject = no
 
-[Peer]
-PublicKey = $CLIENT_PUBLIC_KEY
-AllowedIPs = $CLIENT_VPN_IP_PEER/32
+[ policy_any ]
+commonName = supplied
+
+[ req ]
+default_bits = 2048
+distinguished_name = req_distinguished_name
+prompt = no
+
+[ req_distinguished_name ]
+CN = openvpn
+
+[ server_ext ]
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:server
+
+[ client_ext ]
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature
+extendedKeyUsage = clientAuth
 EOF
 
-cat > /etc/sysctl.d/99-wireguard-forwarding.conf <<EOF
+touch index.txt
+echo 1000 > serial
+
+openssl genrsa -out ca.key 4096
+openssl req -x509 -new -nodes -key ca.key -sha256 -days 3650 -subj "/CN=$VPN_NAME-ca" -out ca.crt
+
+openssl genrsa -out server.key 2048
+openssl req -new -key server.key -subj "/CN=$VPN_NAME-server" -out server.csr
+openssl ca -batch -config openssl.cnf -cert ca.crt -keyfile ca.key -in server.csr -out server.crt -days 825 -extensions server_ext
+
+openssl genrsa -out client.key 2048
+openssl req -new -key client.key -subj "/CN=$VPN_NAME-client" -out client.csr
+openssl ca -batch -config openssl.cnf -cert ca.crt -keyfile ca.key -in client.csr -out client.crt -days 825 -extensions client_ext
+
+openvpn --genkey secret ta.key
+
+cat > /etc/openvpn/server/server.conf <<EOF
+port $VPN_PORT
+proto udp
+dev tun
+topology subnet
+server $VPN_CIDR $VPN_NETMASK
+push "redirect-gateway def1 bypass-dhcp"
+push "dhcp-option DNS $CLIENT_DNS"
+keepalive 10 120
+cipher AES-256-GCM
+auth SHA256
+tls-server
+tls-version-min 1.2
+tls-crypt /etc/openvpn/server/pki/ta.key
+ca /etc/openvpn/server/pki/ca.crt
+cert /etc/openvpn/server/pki/server.crt
+key /etc/openvpn/server/pki/server.key
+dh none
+ecdh-curve prime256v1
+user nobody
+group nobody
+persist-key
+persist-tun
+status /var/log/openvpn-status.log
+log-append /var/log/openvpn.log
+verb 3
+explicit-exit-notify 1
+EOF
+
+cat > /etc/sysctl.d/99-openvpn-forwarding.conf <<EOF
 net.ipv4.ip_forward = 1
 EOF
 sysctl --system
 
-systemctl enable --now wg-quick@wg0
+iptables -t nat -A POSTROUTING -s "$VPN_CIDR/$VPN_NETMASK" -o "$DEFAULT_IFACE" -j MASQUERADE
+iptables -A FORWARD -i tun0 -j ACCEPT
+iptables -A FORWARD -o tun0 -m state --state RELATED,ESTABLISHED -j ACCEPT
+service iptables save
+systemctl enable --now iptables
+systemctl enable --now openvpn-server@server
 
-cat > /root/client.conf <<EOF
-[Interface]
-PrivateKey = $CLIENT_PRIVATE_KEY
-Address = $CLIENT_VPN_IP
-DNS = $CLIENT_DNS
+cat > /root/client.ovpn <<EOF
+client
+dev tun
+proto udp
+remote $ENDPOINT_IP $VPN_PORT
+resolv-retry infinite
+nobind
+persist-key
+persist-tun
+remote-cert-tls server
+cipher AES-256-GCM
+auth SHA256
+verb 3
+auth-nocache
 
-[Peer]
-PublicKey = $SERVER_PUBLIC_KEY
-Endpoint = $ENDPOINT_IP:$VPN_PORT
-AllowedIPs = 0.0.0.0/0
-PersistentKeepalive = 25
+<ca>
+$(cat ca.crt)
+</ca>
+<cert>
+$(awk '/BEGIN CERTIFICATE/,/END CERTIFICATE/' client.crt)
+</cert>
+<key>
+$(cat client.key)
+</key>
+<tls-crypt>
+$(cat ta.key)
+</tls-crypt>
 EOF
 
 aws ssm put-parameter \
   --region "$REGION" \
   --name "$SSM_CLIENT_CONFIG_NAME" \
   --type SecureString \
-  --value file:///root/client.conf \
-  --overwrite \
-  --tags "Key=Name,Value=$VPN_NAME" >/tmp/wg-client-config-ssm.log 2>&1 || \
-aws ssm put-parameter \
+  --tier Advanced \
+  --value file:///root/client.ovpn \
+  --overwrite >/tmp/openvpn-client-config-ssm.log 2>&1
+
+aws ssm add-tags-to-resource \
   --region "$REGION" \
-  --name "$SSM_CLIENT_CONFIG_NAME" \
-  --type SecureString \
-  --value file:///root/client.conf \
-  --overwrite >/tmp/wg-client-config-ssm.log 2>&1
+  --resource-type "Parameter" \
+  --resource-id "$SSM_CLIENT_CONFIG_NAME" \
+  --tags "Key=Name,Value=$VPN_NAME" "Key=PROJECT_NAME,Value=$PROJECT_NAME" "Key=ENVIROMENT,Value=$ENVIROMENT" >>/tmp/openvpn-client-config-ssm.log 2>&1

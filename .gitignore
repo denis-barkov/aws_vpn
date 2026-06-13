@@ -1,5 +1,9 @@
 .DS_Store
 .env
+*.ovpn
+*.log
+*.pid
+*.pem
 
 # Terraform local state, plans, providers, and generated files.
 *.tfstate

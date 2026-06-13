@@ -10,10 +10,22 @@ variable "aws_region" {
   default     = "us-east-1"
 }
 
+variable "project_name" {
+  description = "Project tag value applied to all taggable AWS resources."
+  type        = string
+  default     = "dan_vpn"
+}
+
+variable "enviroment" {
+  description = "ENVIROMENT tag value applied to all taggable AWS resources."
+  type        = string
+  default     = "prod"
+}
+
 variable "vpn_name" {
   description = "Name prefix for VPN resources."
   type        = string
-  default     = "wg-us-vpn"
+  default     = "openvpn-us-vpn"
 }
 
 variable "instance_type" {
@@ -34,31 +46,25 @@ variable "cpu_credits" {
 }
 
 variable "vpn_port" {
-  description = "WireGuard UDP listen port."
+  description = "OpenVPN UDP listen port."
   type        = number
-  default     = 51820
+  default     = 1194
 }
 
 variable "vpn_cidr" {
-  description = "WireGuard tunnel network."
+  description = "OpenVPN tunnel network."
   type        = string
-  default     = "10.66.66.0/24"
+  default     = "10.8.0.0"
 }
 
-variable "server_vpn_ip" {
-  description = "WireGuard tunnel address assigned to the server."
+variable "vpn_netmask" {
+  description = "OpenVPN tunnel network mask."
   type        = string
-  default     = "10.66.66.1/24"
-}
-
-variable "client_vpn_ip" {
-  description = "WireGuard tunnel address assigned to the generated client."
-  type        = string
-  default     = "10.66.66.2/32"
+  default     = "255.255.255.0"
 }
 
 variable "allowed_vpn_cidr" {
-  description = "CIDR allowed to connect to WireGuard. Use your public IP /32 for tighter access."
+  description = "CIDR allowed to connect to OpenVPN. Use your public IP /32 for tighter access."
   type        = string
   default     = "0.0.0.0/0"
 }
@@ -70,7 +76,7 @@ variable "allowed_ssh_cidr" {
 }
 
 variable "client_dns" {
-  description = "DNS resolver pushed into the generated WireGuard client config."
+  description = "DNS resolver pushed into the generated OpenVPN client config."
   type        = string
   default     = "1.1.1.1"
 }

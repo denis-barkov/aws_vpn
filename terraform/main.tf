@@ -43,14 +43,14 @@ resource "tls_private_key" "ssh" {
 
 resource "local_sensitive_file" "ssh_private_key" {
   count           = var.ssh_public_key_path == "" ? 1 : 0
-  filename        = "${local.generated_key_dir}/wg-us-key"
+  filename        = "${local.generated_key_dir}/openvpn-us-key"
   content         = tls_private_key.ssh[0].private_key_openssh
   file_permission = "0600"
 }
 
 resource "local_file" "ssh_public_key" {
   count           = var.ssh_public_key_path == "" ? 1 : 0
-  filename        = "${local.generated_key_dir}/wg-us-key.pub"
+  filename        = "${local.generated_key_dir}/openvpn-us-key.pub"
   content         = tls_private_key.ssh[0].public_key_openssh
   file_permission = "0644"
 }
@@ -62,11 +62,11 @@ resource "aws_key_pair" "vpn" {
 
 resource "aws_security_group" "vpn" {
   name        = var.vpn_name
-  description = "WireGuard VPN ingress and outbound internet access"
+  description = "OpenVPN ingress and outbound internet access"
   vpc_id      = data.aws_vpc.default.id
 
   ingress {
-    description = "WireGuard"
+    description = "OpenVPN"
     from_port   = var.vpn_port
     to_port     = var.vpn_port
     protocol    = "udp"
@@ -125,7 +125,7 @@ resource "aws_iam_role_policy_attachment" "ssm_managed_instance" {
 }
 
 resource "aws_iam_role_policy" "write_client_config" {
-  name = "write-wireguard-client-config"
+  name = "write-openvpn-client-config"
   role = aws_iam_role.vpn.id
 
   policy = jsonencode({
@@ -182,13 +182,14 @@ resource "aws_instance" "vpn" {
     delete_on_termination = true
   }
 
-  user_data_replace_on_change = true
+  user_data_replace_on_change = false
   user_data = templatefile("${path.module}/user_data.sh.tftpl", {
     vpn_name               = var.vpn_name
+    project_name           = var.project_name
+    enviroment             = var.enviroment
     vpn_port               = var.vpn_port
-    server_vpn_ip          = var.server_vpn_ip
-    client_vpn_ip          = var.client_vpn_ip
-    client_vpn_ip_peer     = split("/", var.client_vpn_ip)[0]
+    vpn_cidr               = var.vpn_cidr
+    vpn_netmask            = var.vpn_netmask
     client_dns             = var.client_dns
     endpoint_ip            = aws_eip.vpn.public_ip
     ssm_client_config_name = local.ssm_client_config_name

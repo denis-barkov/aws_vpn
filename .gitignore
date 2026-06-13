@@ -1,0 +1,20 @@
+.DS_Store
+.env
+
+# Terraform local state, plans, providers, and generated files.
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+terraform.tfvars.json
+.terraform/
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Local generated secrets/config.
+build/
+terraform/.ssh/

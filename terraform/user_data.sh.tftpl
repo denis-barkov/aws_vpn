@@ -8,6 +8,8 @@ VPN_PORT="${vpn_port}"
 VPN_CIDR="${vpn_cidr}"
 VPN_NETMASK="${vpn_netmask}"
 CLIENT_DNS="${client_dns}"
+OPENVPN_TUN_MTU="${openvpn_tun_mtu}"
+OPENVPN_MSSFIX="${openvpn_mssfix}"
 ENDPOINT_IP="${endpoint_ip}"
 SSM_CLIENT_CONFIG_NAME="${ssm_client_config_name}"
 
@@ -85,6 +87,9 @@ server $VPN_CIDR $VPN_NETMASK
 push "redirect-gateway def1 bypass-dhcp"
 push "dhcp-option DNS $CLIENT_DNS"
 keepalive 10 120
+tun-mtu $OPENVPN_TUN_MTU
+mssfix $OPENVPN_MSSFIX
+fast-io
 cipher AES-256-GCM
 auth SHA256
 tls-server
@@ -127,6 +132,8 @@ nobind
 persist-key
 persist-tun
 remote-cert-tls server
+tun-mtu $OPENVPN_TUN_MTU
+mssfix $OPENVPN_MSSFIX
 cipher AES-256-GCM
 auth SHA256
 verb 3

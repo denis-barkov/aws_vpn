@@ -191,6 +191,8 @@ resource "aws_instance" "vpn" {
     vpn_cidr               = var.vpn_cidr
     vpn_netmask            = var.vpn_netmask
     client_dns             = var.client_dns
+    openvpn_tun_mtu        = var.openvpn_tun_mtu
+    openvpn_mssfix         = var.openvpn_mssfix
     endpoint_ip            = aws_eip.vpn.public_ip
     ssm_client_config_name = local.ssm_client_config_name
   })

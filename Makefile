@@ -12,6 +12,8 @@ CPU_CREDITS ?= standard
 ALLOWED_VPN_CIDR ?= 0.0.0.0/0
 ALLOWED_SSH_CIDR ?=
 CLIENT_DNS ?= 1.1.1.1
+OPENVPN_TUN_MTU ?= 1420
+OPENVPN_MSSFIX ?= 1360
 
 VPN_CONFIG = client.ovpn
 PID_FILE = .openvpn.pid
@@ -30,9 +32,11 @@ TFVARS := -var aws_profile=$(AWS_PROFILE) \
 	-var cpu_credits=$(CPU_CREDITS) \
 	-var allowed_vpn_cidr=$(ALLOWED_VPN_CIDR) \
 	-var allowed_ssh_cidr=$(ALLOWED_SSH_CIDR) \
-	-var client_dns=$(CLIENT_DNS)
+	-var client_dns=$(CLIENT_DNS) \
+	-var openvpn_tun_mtu=$(OPENVPN_TUN_MTU) \
+	-var openvpn_mssfix=$(OPENVPN_MSSFIX)
 
-.PHONY: help init fmt validate plan apply destroy output client-config ssh show-ip my-ip vpn-install vpn-up vpn-down vpn-status vpn-logs vpn-ip
+.PHONY: help init fmt validate plan apply destroy output client-config ssh show-ip my-ip vpn-install vpn-up vpn-down vpn-status vpn-logs vpn-ip vpn-tune
 
 help:
 	@printf "AWS OpenVPN commands\n\n"
@@ -50,6 +54,7 @@ help:
 	@printf "  make vpn-status    Show VPN process and public IP\n"
 	@printf "  make vpn-logs      Tail OpenVPN logs\n"
 	@printf "  make vpn-ip        Print current public IP\n\n"
+	@printf "  make vpn-tune      Apply MTU/MSS streaming tuning to server and client config\n\n"
 	@printf "Loaded settings: AWS_PROFILE=%s AWS_REGION=%s PROJECT_NAME=%s ENVIROMENT=%s INSTANCE_TYPE=%s\n" "$(AWS_PROFILE)" "$(AWS_REGION)" "$(PROJECT_NAME)" "$(ENVIROMENT)" "$(INSTANCE_TYPE)"
 
 init:
@@ -112,7 +117,7 @@ vpn-up:
 		echo "OpenVPN is missing. Run: make vpn-install"; \
 		exit 1; \
 	fi
-	@if [ -f $(PID_FILE) ] && kill -0 "$$(cat $(PID_FILE))" >/dev/null 2>&1; then \
+	@if [ -f $(PID_FILE) ] && sudo kill -0 "$$(cat $(PID_FILE))" >/dev/null 2>&1; then \
 		echo "VPN is already running with PID $$(cat $(PID_FILE))"; \
 		exit 0; \
 	fi
@@ -129,7 +134,7 @@ vpn-down:
 	@echo "VPN stopped."
 
 vpn-status:
-	@if [ -f $(PID_FILE) ] && kill -0 "$$(cat $(PID_FILE))" >/dev/null 2>&1; then \
+	@if [ -f $(PID_FILE) ] && sudo kill -0 "$$(cat $(PID_FILE))" >/dev/null 2>&1; then \
 		echo "VPN is running with PID $$(cat $(PID_FILE))"; \
 	else \
 		echo "VPN is not running."; \
@@ -140,4 +145,24 @@ vpn-ip:
 	@curl -s ifconfig.me; echo
 
 vpn-logs:
-	@tail -f $(LOG_FILE)
+	@sudo tail -f $(LOG_FILE)
+
+vpn-tune:
+	@if [ ! -f $(VPN_CONFIG) ]; then \
+		echo "Missing $(VPN_CONFIG). Run: make client-config"; \
+		exit 1; \
+	fi
+	@INSTANCE_ID=$$(terraform -chdir=$(TF_DIR) output -raw vpn_instance_id); \
+	COMMAND_ID=$$(aws --profile "$(AWS_PROFILE)" --region "$(AWS_REGION)" ssm send-command \
+		--instance-ids "$$INSTANCE_ID" \
+		--document-name AWS-RunShellScript \
+		--parameters commands='["set -e", "CONF=/etc/openvpn/server/server.conf", "grep -q \"^tun-mtu \" $$CONF && sed -i \"s/^tun-mtu .*/tun-mtu $(OPENVPN_TUN_MTU)/\" $$CONF || sed -i \"/^keepalive /a tun-mtu $(OPENVPN_TUN_MTU)\" $$CONF", "grep -q \"^mssfix \" $$CONF && sed -i \"s/^mssfix .*/mssfix $(OPENVPN_MSSFIX)/\" $$CONF || sed -i \"/^tun-mtu /a mssfix $(OPENVPN_MSSFIX)\" $$CONF", "grep -q \"^fast-io\" $$CONF || sed -i \"/^mssfix /a fast-io\" $$CONF", "systemctl restart openvpn-server@server"]' \
+		--query Command.CommandId \
+		--output text); \
+	echo "SSM command: $$COMMAND_ID"; \
+	aws --profile "$(AWS_PROFILE)" --region "$(AWS_REGION)" ssm wait command-executed \
+		--command-id "$$COMMAND_ID" \
+		--instance-id "$$INSTANCE_ID"
+	@perl -0pi -e 's/^tun-mtu .*/tun-mtu $(OPENVPN_TUN_MTU)/m or s/^(remote-cert-tls server\n)/$${1}tun-mtu $(OPENVPN_TUN_MTU)\n/m' $(VPN_CONFIG)
+	@perl -0pi -e 's/^mssfix .*/mssfix $(OPENVPN_MSSFIX)/m or s/^(tun-mtu .*\n)/$${1}mssfix $(OPENVPN_MSSFIX)\n/m' $(VPN_CONFIG)
+	@echo "Applied OpenVPN tuning: tun-mtu $(OPENVPN_TUN_MTU), mssfix $(OPENVPN_MSSFIX)"

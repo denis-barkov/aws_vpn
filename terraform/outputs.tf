@@ -3,6 +3,11 @@ output "vpn_public_ip" {
   value       = aws_eip.vpn.public_ip
 }
 
+output "vpn_instance_id" {
+  description = "EC2 instance ID of the VPN server."
+  value       = aws_instance.vpn.id
+}
+
 output "openvpn_endpoint" {
   description = "OpenVPN endpoint for the generated client config."
   value       = "${aws_eip.vpn.public_ip}:${var.vpn_port}"

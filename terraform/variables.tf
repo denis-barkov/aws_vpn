@@ -31,7 +31,7 @@ variable "vpn_name" {
 variable "instance_type" {
   description = "EC2 instance type for the VPN server."
   type        = string
-  default     = "t3.nano"
+  default     = "t3.micro"
 }
 
 variable "cpu_credits" {
@@ -79,6 +79,18 @@ variable "client_dns" {
   description = "DNS resolver pushed into the generated OpenVPN client config."
   type        = string
   default     = "1.1.1.1"
+}
+
+variable "openvpn_tun_mtu" {
+  description = "OpenVPN tunnel MTU. Lower values can reduce streaming stalls caused by fragmentation."
+  type        = number
+  default     = 1420
+}
+
+variable "openvpn_mssfix" {
+  description = "OpenVPN TCP MSS clamp value. Helps TCP streams avoid fragmentation over the tunnel."
+  type        = number
+  default     = 1360
 }
 
 variable "ssh_public_key_path" {

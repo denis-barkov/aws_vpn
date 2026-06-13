@@ -9,13 +9,13 @@ This does not use Tunnelblick or OpenVPN Connect. It uses the OpenVPN command-li
 Defaults are intentionally minimal:
 
 - Region: `us-east-1`
-- Instance: `t3.nano`
+- Instance: `t3.micro`
 - Root disk: 8 GB `gp3`
 - No NAT Gateway, no load balancer, no managed VPN service
 - One public IPv4 address
 - CPU credits set to `standard`
 
-AWS charges for in-use and idle public IPv4 addresses. AWS currently includes 100 GB/month of data transfer out to the internet across services and regions, then charges metered rates. Video streaming can burn through that allowance quickly.
+AWS charges for in-use and idle public IPv4 addresses. AWS currently includes 100 GB/month of data transfer out to the internet across services and regions, then charges metered rates. Video streaming can burn through that allowance quickly. If live streams freeze, keep `INSTANCE_TYPE=t3.micro` or larger and use the default OpenVPN MTU/MSS values in `.env`.
 
 Pricing references:
 
@@ -46,11 +46,13 @@ Useful `.env` variables:
 - `PROJECT_NAME`: project tag applied to taggable AWS resources, default `dan_vpn`
 - `ENVIROMENT`: environment tag applied to taggable AWS resources, default `prod`
 - `VPN_NAME`: resource name prefix, default `openvpn-us-vpn`
-- `INSTANCE_TYPE`: default `t3.nano`; use `t3.micro` if Free Tier applies and you prefer more headroom
+- `INSTANCE_TYPE`: default `t3.micro`; use `t3.nano` only for very light browsing
 - `CPU_CREDITS`: default `standard`
 - `ALLOWED_VPN_CIDR`: source CIDR allowed to connect to OpenVPN
 - `ALLOWED_SSH_CIDR`: source CIDR allowed to SSH; empty disables SSH
 - `CLIENT_DNS`: DNS resolver pushed to the VPN client
+- `OPENVPN_TUN_MTU`: tunnel MTU, default `1420`
+- `OPENVPN_MSSFIX`: TCP MSS clamp, default `1360`
 
 Use `.env` for local settings. Commit `.env.example`, but do not commit `.env`.
 
